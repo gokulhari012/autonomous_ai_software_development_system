@@ -7,6 +7,7 @@ state-machine-based orchestrator, which verifies every result independently with
 | Folder | What it is |
 |---|---|
 | [autonomous-dev/](autonomous-dev/) | The controller (orchestrator, agents, testing, security, deployment, Telegram). Start with its [README](autonomous-dev/README.md). |
+| [.claude/skills/](.claude/skills/) | Nine Claude Code skills, one per agent. The pipeline preloads them into its agents, and you can invoke them directly in Claude Code (`/bug-fixing`, `/quality-assurance`, ...). |
 | [dashboard/](dashboard/) | Separate web dashboard (FastAPI + React) for monitoring and control. See its [README](dashboard/README.md). |
 | `sample-workspace/` | Created by the setup script: sample "existing projects" with their own Git repositories (git-ignored). |
 

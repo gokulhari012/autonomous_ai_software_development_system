@@ -179,7 +179,8 @@ autonomous-dev/
   telegram_bot.py       authorised command handling (long polling)
   report_generator.py   final and per-task reports
   events.py             structured events (dashboard + audit trail)
-  agents/*.md           nine agent definitions (YAML front matter = enforced policy)
+  agents/*.md           nine agent definitions (YAML front matter = enforced policy; skills: = preloaded skill)
+../.claude/skills/      nine Claude Code skills (execution procedures and standards, one per agent)
   config/               project.json, workflow.json, testing.json, security.json, semgrep rules
   pytest_plugins/       evidence capture injected into target test runs
   sample_apps/          Flask and PySide sample targets (Phase 8)
@@ -244,6 +245,60 @@ Enforcement does not rely on Claude's permission settings alone:
   available on Windows).
 * Recommended: run the controller under a **dedicated OS user** that can only access the project
   directory. That OS-level boundary is outside what the controller can set up for you.
+
+### Agent skills (`.claude/skills/`)
+
+Each agent definition is split from its working procedure.
+
+**The agent file** (`agents/<agent>.md`) holds the role, authority (tools, write scope, Bash allowlist),
+the pipeline contract and the output schema. It names its skill in the front matter:
+`skills: [software-development]`.
+
+**The skill** (`.claude/skills/<skill>/SKILL.md`) holds the step-by-step workflow, technical best
+practices, quality standards, error handling, a validation checklist, the output format, completion
+criteria, escalation rules and the things the agent must never do.
+
+| Agent | Skill | Invoke in Claude Code |
+|---|---|---|
+| product_manager | `product-management` | `/product-management` |
+| architect | `software-architecture` | `/software-architecture` |
+| developer | `software-development` | `/software-development` |
+| code_reviewer | `code-review` | `/code-review` |
+| qa_engineer | `quality-assurance` | `/quality-assurance` |
+| security_auditor | `security-audit` | `/security-audit` |
+| bug_fixer | `bug-fixing` | `/bug-fixing` |
+| devops_engineer | `devops-engineering` | `/devops-engineering` |
+| product_validator | `product-validation` | `/product-validation` |
+
+**In the pipeline**, agents run with `setting_sources=[]` and without the `Skill` tool. This keeps
+project-supplied settings, hooks and skills out of the agents' reach. So the CLI does not discover
+skills. Instead, the agent runner loads the named SKILL.md and injects its body into the system prompt
+after the role definition. This is the same preloading Claude Code applies to a subagent's `skills:`
+field. The role definition and the orchestrator's operating context take precedence over the skill,
+and a missing or invalid skill stops the controller at start-up.
+
+**Interactively**, open this repository in Claude Code and type `/<skill-name>`, or describe the task
+and Claude loads the matching skill from its description. To use the skills in another project,
+copy the directories to that project's `.claude/skills/`, or to `~/.claude/skills/` for every project.
+
+**Handoffs.** Agents never call each other. The orchestrator passes each agent's structured result
+to the next stage:
+
+| From -> to | What must be handed over |
+|---|---|
+| Product Manager -> Architect | requirements (priority, verbatim acceptance criteria, documented/inferred source), tasks with dependencies and file-scope hints, open questions |
+| Architect -> Developer | approach, complete file list (incl. tests), schema/migration and API changes, dependencies, risks, security considerations, test plan per criterion, approval flag |
+| Developer -> Code Reviewer, QA | complete modified-file list, tests added, implementation notes and deviations, honest test evidence, known limitations |
+| Code Reviewer -> QA / Bug Fixer | severity-ranked findings with file:line, evidence and fix; met/not met per criterion |
+| QA -> Security / Bug Fixer | criterion-to-test mapping, real results, failures classified with artifact evidence, coverage gaps |
+| Security Auditor -> Validator / Bug Fixer | evidence-backed verdict per scanner finding, manual findings, checks performed, scanner status |
+| DevOps -> Bug Fixer / human | diagnosis with quoted log evidence, root-cause category, config changes, code-fix findings |
+| Bug Fixer -> re-verification | per issue: root cause, fix, files, regression test, reproduced; unresolved ids with reasons |
+| Validator -> release | verdict per criterion with evidence test ids, incomplete requirements, workflow checks, recommendation |
+
+The Bug Fixer handles defects from review, QA, security, staging and validation. The DevOps Engineer
+runs only when staging fails. For simple tasks, the `auto` agent team skips the Architect, QA and
+Security Auditor (see *Agent team* below), so the skills do not add agent calls.
 
 ### Git rules
 

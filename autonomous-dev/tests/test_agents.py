@@ -36,6 +36,62 @@ def test_all_nine_agents_load_with_policies():
     assert "Bash" not in defs["devops_engineer"].tools
 
 
+AGENT_SKILLS = {
+    "product_manager": "product-management", "architect": "software-architecture", "developer": "software-development",
+    "code_reviewer": "code-review", "qa_engineer": "quality-assurance", "security_auditor": "security-audit",
+    "bug_fixer": "bug-fixing", "devops_engineer": "devops-engineering", "product_validator": "product-validation",
+}
+REQUIRED_SKILL_SECTIONS = [
+    "Purpose and scope", "Responsibilities", "Required inputs", "Workflow", "best practices", "Quality standards",
+    "Error handling", "Validation checklist", "Output format", "Completion criteria", "Escalation", "Never",
+]
+
+
+def test_every_agent_preloads_its_matching_skill():
+    defs = load_agent_definitions()
+    for agent, skill in AGENT_SKILLS.items():
+        assert [s.name for s in defs[agent].skills] == [skill], agent
+        assert f"`{skill}` skill" in defs[agent].instructions, f"{agent} must tell the agent how its skill is used"
+
+
+def test_skill_files_are_valid_claude_code_skills():
+    from agent_runner import parse_skill_file
+    from config import SKILLS_DIR
+
+    found = sorted(p.parent.name for p in SKILLS_DIR.glob("*/SKILL.md"))
+    assert found == sorted(AGENT_SKILLS.values())
+    for name in found:
+        skill = parse_skill_file(SKILLS_DIR / name / "SKILL.md")  # validates name == directory, description length
+        headings = [line for line in skill.body.splitlines() if line.startswith("## ")]
+        for section in REQUIRED_SKILL_SECTIONS:
+            assert any(section.lower() in h.lower() for h in headings), f"{name}: missing section {section!r}"
+
+
+def test_system_prompt_contains_skill_and_policy_precedence(tmp_path):
+    cfg = make_config(tmp_path, tmp_path)
+    state = StateManager(cfg.db_path)
+    runner = AgentRunner(cfg, state, EventBus(state, cfg.project_id), ScriptedBackend({}))
+    definition = runner.definitions["bug_fixer"]
+    prompt = runner._system_prompt(definition, ["tests/**"], [])
+    skill = definition.skills[0]
+    assert f'<skill name="{skill.name}">' in prompt and skill.body in prompt
+    assert "---\nname: bug-fixing" not in prompt  # front matter is not injected
+    assert prompt.index(definition.instructions) < prompt.index(skill.body) < prompt.index("## Operating context")
+
+
+def test_missing_or_misnamed_skill_is_rejected(tmp_path):
+    from agent_runner import parse_agent_file
+
+    agent = tmp_path / "developer.md"
+    agent.write_text("---\nname: developer\ndescription: d\ntools: [Read]\noutput_model: DeveloperOutput\nskills: [nope]\n---\nbody\n", encoding="utf-8")
+    with pytest.raises(FileNotFoundError):
+        parse_agent_file(agent, tmp_path / "skills")
+    (tmp_path / "skills" / "nope").mkdir(parents=True)
+    (tmp_path / "skills" / "nope" / "SKILL.md").write_text("---\nname: other\ndescription: d\n---\nbody\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="does not match its directory"):
+        parse_agent_file(agent, tmp_path / "skills")
+
+
 def test_schemas_are_inlined():
     for model in (CodeReviewOutput, DeveloperOutput):
         text = json.dumps(inline_schema(model))

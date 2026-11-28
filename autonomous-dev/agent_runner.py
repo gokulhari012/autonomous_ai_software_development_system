@@ -2,7 +2,8 @@
 
 Responsibilities:
 
-* load agent definitions (``agents/*.md`` - YAML front matter + instructions);
+* load agent definitions (``agents/*.md`` - YAML front matter + instructions) and preload the
+  Claude Code skills they name (``skills:`` -> ``.claude/skills/<name>/SKILL.md``) into the system prompt;
 * build ``ClaudeAgentOptions`` per agent: restricted tool list, ``dontAsk``
   permission mode, a ``PreToolUse`` hook running :class:`permissions.ToolGuard`,
   no filesystem settings (``setting_sources=[]``), structured JSON output,
@@ -38,7 +39,7 @@ import yaml
 from pydantic import ValidationError
 
 from agent_models import OUTPUT_MODELS, AgentOutputBase, Status, inline_schema
-from config import AGENTS_DIR, DATABASE_DIR, AppConfig
+from config import AGENTS_DIR, DATABASE_DIR, SKILLS_DIR, AppConfig
 from events import EventBus
 from logging_setup import redact
 from permissions import NEVER_ALLOWED, AgentPolicy, ToolGuard, expand_write_scope
@@ -128,6 +129,24 @@ class UsageLimitReached(AgentError):
 
 
 # ---------------------------------------------------------------- definitions
+FRONT_MATTER_RE = re.compile(r"^---\s*\n(.*?)\n---\s*\n(.*)$", re.S)
+SKILL_NAME_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+
+
+@dataclass
+class SkillDefinition:
+    """A Claude Code skill (``.claude/skills/<name>/SKILL.md``) preloaded into an agent's system prompt.
+
+    Pipeline agents run with ``setting_sources=[]`` and without the ``Skill`` tool, so the skill is not
+    discovered by the CLI; like the ``skills`` field of a Claude Code subagent, its full content is
+    injected at startup instead."""
+
+    name: str
+    description: str
+    body: str
+    path: Path
+
+
 @dataclass
 class AgentDefinition:
     name: str
@@ -138,14 +157,42 @@ class AgentDefinition:
     output_model: type[AgentOutputBase]
     instructions: str
     path: Path
+    skills: list[SkillDefinition] = field(default_factory=list)
 
     def policy(self) -> AgentPolicy:
         return AgentPolicy(self.name, list(self.tools), list(self.write_scope), list(self.bash_allow))
 
 
-def parse_agent_file(path: Path) -> AgentDefinition:
+def parse_skill_file(path: Path) -> SkillDefinition:
+    """Parse and validate a SKILL.md (name must match its directory, as Claude Code requires)."""
     text = path.read_text(encoding="utf-8")
-    match = re.match(r"^---\s*\n(.*?)\n---\s*\n(.*)$", text, re.S)
+    match = FRONT_MATTER_RE.match(text)
+    if not match:
+        raise ValueError(f"{path}: missing YAML front matter")
+    meta = yaml.safe_load(match.group(1)) or {}
+    name, description = str(meta.get("name") or ""), str(meta.get("description") or "").strip()
+    if not SKILL_NAME_RE.match(name) or len(name) > 64:
+        raise ValueError(f"{path}: skill name {name!r} must be lowercase letters, digits and hyphens (max 64)")
+    if name != path.parent.name:
+        raise ValueError(f"{path}: skill name {name!r} does not match its directory {path.parent.name!r}")
+    if not description or len(description) > 1024:
+        raise ValueError(f"{path}: skill description must be 1-1024 characters")
+    body = match.group(2).strip()
+    if not body:
+        raise ValueError(f"{path}: skill has no instructions")
+    return SkillDefinition(name=name, description=description, body=body, path=path)
+
+
+def load_skill(name: str, skills_dir: Path = SKILLS_DIR) -> SkillDefinition:
+    path = skills_dir / name / "SKILL.md"
+    if not path.exists():
+        raise FileNotFoundError(f"skill definition missing: {path}")
+    return parse_skill_file(path)
+
+
+def parse_agent_file(path: Path, skills_dir: Path = SKILLS_DIR) -> AgentDefinition:
+    text = path.read_text(encoding="utf-8")
+    match = FRONT_MATTER_RE.match(text)
     if not match:
         raise ValueError(f"{path.name}: missing YAML front matter")
     meta = yaml.safe_load(match.group(1)) or {}
@@ -161,6 +208,9 @@ def parse_agent_file(path: Path) -> AgentDefinition:
     write_scope = list(meta.get("write_scope") or [])
     if write_scope and not any(t in meta["tools"] for t in ("Write", "Edit", "MultiEdit")):
         raise ValueError(f"{path.name}: write_scope given but no write tools")
+    skill_names = meta.get("skills") or []
+    if not isinstance(skill_names, list) or not all(isinstance(s, str) for s in skill_names):
+        raise ValueError(f"{path.name}: skills must be a list of skill names")
     return AgentDefinition(
         name=meta["name"],
         description=meta["description"],
@@ -170,16 +220,17 @@ def parse_agent_file(path: Path) -> AgentDefinition:
         output_model=OUTPUT_MODELS[meta["output_model"]],
         instructions=body,
         path=path,
+        skills=[load_skill(s, skills_dir) for s in skill_names],
     )
 
 
-def load_agent_definitions(directory: Path = AGENTS_DIR) -> dict[str, AgentDefinition]:
+def load_agent_definitions(directory: Path = AGENTS_DIR, skills_dir: Path = SKILLS_DIR) -> dict[str, AgentDefinition]:
     definitions = {}
     for name in AGENT_NAMES:
         path = directory / f"{name}.md"
         if not path.exists():
             raise FileNotFoundError(f"agent definition missing: {path}")
-        definition = parse_agent_file(path)
+        definition = parse_agent_file(path, skills_dir)
         if definition.name != name:
             raise ValueError(f"{path.name}: name {definition.name!r} does not match file name")
         definitions[name] = definition
@@ -540,8 +591,16 @@ class AgentRunner:
                           " '[full output: rtk recall <id>]', run exactly 'rtk recall <id>' to see all of it")
         scope_text = ", ".join(write_scope) or "none - you have read-only access"
         context = f"\n\n## Project conventions (from CLAUDE.md / project docs)\n{self.project_context[:12000]}" if self.project_context else ""
+        skills = "".join(
+            f"## Skill: {skill.name}\n"
+            "Your execution procedure and standards, preloaded from the Claude Code skill below (you do not need the Skill tool). "
+            "Where it differs from your role definition above or the operating context below, those take precedence.\n"
+            f'<skill name="{skill.name}">\n{skill.body}\n</skill>\n\n'
+            for skill in definition.skills
+        )
         return (
             f"{definition.instructions}\n\n"
+            f"{skills}"
             "## Operating context (enforced by the orchestrator)\n"
             "- You run inside an autonomous pipeline. The orchestrator owns task status, git, deployments and the authoritative test runs.\n"
             "- Your working directory is the project workspace. Access outside it is blocked.\n"

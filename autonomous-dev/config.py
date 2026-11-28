@@ -25,6 +25,8 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 CONTROLLER_DIR = Path(__file__).resolve().parent
 CONFIG_DIR = CONTROLLER_DIR / "config"
 AGENTS_DIR = CONTROLLER_DIR / "agents"
+# Claude Code skills live at the repository root so that Claude Code also discovers them natively.
+SKILLS_DIR = CONTROLLER_DIR.parent / ".claude" / "skills"
 DATABASE_DIR = CONTROLLER_DIR / "database"
 LOGS_DIR = CONTROLLER_DIR / "logs"
 REPORTS_DIR = CONTROLLER_DIR / "reports"
