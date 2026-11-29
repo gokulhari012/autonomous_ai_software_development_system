@@ -228,6 +228,9 @@ class WorkflowConfig(BaseModel):
     # Needs rtk installed; if it is missing, agents run the normal commands (see rtk_support.py).
     rtk_enabled: bool = False
     rtk_path: str | None = None  # full path to rtk / rtk.exe; empty = find "rtk" on PATH
+    # Preload each agent's Claude Code skill (.claude/skills/<name>/SKILL.md) into its system prompt.
+    # Off = agents work from their agent definition only (about 2-3k fewer input tokens per turn).
+    use_skills: bool = True
     agents: dict[str, AgentSettings] = Field(default_factory=dict)
 
     @field_validator("rtk_path")

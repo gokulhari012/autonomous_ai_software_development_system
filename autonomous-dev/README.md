@@ -277,6 +277,18 @@ after the role definition. This is the same preloading Claude Code applies to a 
 field. The role definition and the orchestrator's operating context take precedence over the skill,
 and a missing or invalid skill stops the controller at start-up.
 
+**Turning skills on or off.** In the dashboard, open **Settings → Token saving** and tick or untick
+**Use agent skills**. In `workflow.json`, the key is `"use_skills"` (default `true`). The setting
+applies to all projects from the next agent call.
+- **On:** each agent's system prompt is about 2-3k tokens longer per turn. Because the skill is cached
+  after the first turn, this costs roughly 5-10% more per agent call.
+- **Off:** no skill text is sent, and the agent file's `## Skill` section is left out of the prompt.
+  Agents then work from their agent definition alone, which still holds the rules the orchestrator
+  enforces but not the detailed checklists.
+
+Each `AGENT_STARTED` event shows `skill: <name>` or `skills off`, and `python main.py doctor`
+reports the current setting. Interactive `/skill-name` use in Claude Code works either way.
+
 **Interactively**, open this repository in Claude Code and type `/<skill-name>`, or describe the task
 and Claude loads the matching skill from its description. To use the skills in another project,
 copy the directories to that project's `.claude/skills/`, or to `~/.claude/skills/` for every project.

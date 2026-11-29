@@ -131,6 +131,8 @@ class UsageLimitReached(AgentError):
 # ---------------------------------------------------------------- definitions
 FRONT_MATTER_RE = re.compile(r"^---\s*\n(.*?)\n---\s*\n(.*)$", re.S)
 SKILL_NAME_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+# The "## Skill" section of an agent file, up to the next "## " heading (removed when skills are off).
+SKILL_SECTION_RE = re.compile(r"^## Skill\s*\n.*?(?=^## |\Z)", re.S | re.M)
 
 
 @dataclass
@@ -591,15 +593,21 @@ class AgentRunner:
                           " '[full output: rtk recall <id>]', run exactly 'rtk recall <id>' to see all of it")
         scope_text = ", ".join(write_scope) or "none - you have read-only access"
         context = f"\n\n## Project conventions (from CLAUDE.md / project docs)\n{self.project_context[:12000]}" if self.project_context else ""
-        skills = "".join(
-            f"## Skill: {skill.name}\n"
-            "Your execution procedure and standards, preloaded from the Claude Code skill below (you do not need the Skill tool). "
-            "Where it differs from your role definition above or the operating context below, those take precedence.\n"
-            f'<skill name="{skill.name}">\n{skill.body}\n</skill>\n\n'
-            for skill in definition.skills
-        )
+        instructions = definition.instructions
+        skills = ""
+        if self.config.workflow.use_skills:
+            skills = "".join(
+                f"## Skill: {skill.name}\n"
+                "Your execution procedure and standards, preloaded from the Claude Code skill below (you do not need the Skill tool). "
+                "Where it differs from your role definition above or the operating context below, those take precedence.\n"
+                f'<skill name="{skill.name}">\n{skill.body}\n</skill>\n\n'
+                for skill in definition.skills
+            )
+        else:
+            # Skills are switched off: drop the agent file's "## Skill" section so it does not point at missing text.
+            instructions = SKILL_SECTION_RE.sub("", instructions).strip()
         return (
-            f"{definition.instructions}\n\n"
+            f"{instructions}\n\n"
             f"{skills}"
             "## Operating context (enforced by the orchestrator)\n"
             "- You run inside an autonomous pipeline. The orchestrator owns task status, git, deployments and the authoritative test runs.\n"
@@ -673,9 +681,11 @@ class AgentRunner:
             timeout_seconds=settings.timeout_seconds or self.config.workflow.agent_timeout_seconds,
             emit=emit,
         )
-        choice = f"{ctx.model or 'default model'} / {ctx.effort or 'default'} effort" + (f" - {request.selection_note}" if request.selection_note else "")
+        skill_names = [s.name for s in definition.skills] if self.config.workflow.use_skills else []
+        choice = (f"{ctx.model or 'default model'} / {ctx.effort or 'default'} effort" + (f" - {request.selection_note}" if request.selection_note else "")
+                  + (f" - skill: {', '.join(skill_names)}" if skill_names else " - skills off"))
         self.events.publish("AGENT_STARTED", f"{definition.name} started ({request.stage}): {choice}", status="IN_PROGRESS", task_id=request.task_id, agent=definition.name,
-                            metadata={"agent_run_id": agent_run_id, "backend": self.backend.name, "model": ctx.model, "effort": ctx.effort, "selection": request.selection_note})
+                            metadata={"agent_run_id": agent_run_id, "backend": self.backend.name, "model": ctx.model, "effort": ctx.effort, "selection": request.selection_note, "skills": skill_names})
 
         async with self.semaphore:
             try:

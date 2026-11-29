@@ -118,6 +118,7 @@ def cmd_doctor(args) -> int:
     rtk = check_rtk(cfg.workflow.rtk_path)
     rtk_state = "enabled" if cfg.workflow.rtk_enabled else "disabled in settings"
     checks.append(("RTK token saving (optional)", True, f"{rtk_state}; {rtk.detail}" + ("" if rtk.usable or not cfg.workflow.rtk_enabled else " - agents run normal commands")))
+    checks.append(("Agent skills (optional)", True, "enabled - each agent's .claude/skills/<name>/SKILL.md is preloaded" if cfg.workflow.use_skills else "disabled in settings - agents use their agent definitions only"))
     checks.append(("Project path", cfg.project_dir.exists() or cfg.project.project_mode == "new", str(cfg.project_dir)))
     width = max(len(c[0]) for c in checks)
     failed = 0

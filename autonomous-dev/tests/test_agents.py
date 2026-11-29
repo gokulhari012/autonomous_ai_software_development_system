@@ -79,6 +79,22 @@ def test_system_prompt_contains_skill_and_policy_precedence(tmp_path):
     assert prompt.index(definition.instructions) < prompt.index(skill.body) < prompt.index("## Operating context")
 
 
+def test_skills_can_be_switched_off(tmp_path):
+    from config import WorkflowConfig
+
+    assert WorkflowConfig().use_skills is True
+    cfg = make_config(tmp_path, tmp_path)
+    cfg.workflow.use_skills = False
+    state = StateManager(cfg.db_path)
+    runner = AgentRunner(cfg, state, EventBus(state, cfg.project_id), ScriptedBackend({}))
+    for name, definition in runner.definitions.items():
+        prompt = runner._system_prompt(definition, [], [])
+        assert "<skill " not in prompt and definition.skills[0].body not in prompt, name
+        assert "## Skill" not in prompt and "preloaded below" not in prompt, name  # no dangling reference
+        assert prompt.startswith("# Role:") and "## Operating context" in prompt, name  # the rest of the definition stays
+        assert len(prompt) > len(definition.instructions) - 800, name  # only the short Skill section was removed
+
+
 def test_missing_or_misnamed_skill_is_rejected(tmp_path):
     from agent_runner import parse_agent_file
 

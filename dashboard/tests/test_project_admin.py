@@ -153,6 +153,22 @@ def test_rtk_setting_and_check(env):
         workflow_file.write_text(original, encoding="utf-8")
 
 
+def test_use_skills_setting(env):
+    client, headers, tmp_path, db_path, name, slug = env
+    client.post("/api/control/create_project", headers=headers, json={"name": name, "path": str(tmp_path / "skills"), "mode": "new"})
+    url = f"/api/projects/{slug}/settings"
+    workflow_file = CONTROLLER / "config" / "workflow.json"
+    original = workflow_file.read_text(encoding="utf-8")
+    try:
+        assert isinstance(client.get(url).json()["workflow"]["use_skills"], bool)
+        r = client.put(url, headers=headers, json={"workflow": {"use_skills": False}})
+        assert r.status_code == 200 and r.json()["workflow"]["use_skills"] is False, r.text
+        assert '"use_skills": false' in workflow_file.read_text(encoding="utf-8")
+        assert client.put(url, headers=headers, json={"workflow": {"use_skills": "off"}}).status_code == 400
+    finally:
+        workflow_file.write_text(original, encoding="utf-8")
+
+
 def test_existing_project_description_becomes_notes(env):
     client, headers, tmp_path, db_path, name, slug = env
     existing = tmp_path / "existing"

@@ -154,6 +154,11 @@ function TokenSaving({ project, values, saved, onChange }) {
   return (
     <>
       <div className="form-grid">
+        <Field spec={["use_skills", "Use agent skills (preload each agent's .claude/skills procedure)", "bool"]} value={values.use_skills} onChange={onChange} />
+      </div>
+      <p className="hint">When on, each agent also gets its skill: a step-by-step procedure, checklists and standards, about 2-3k extra input tokens per turn
+        (roughly 5-10% more cost per agent call, as the skill is cached after the first turn). When off, agents work from their agent definition only.</p>
+      <div className="form-grid">
         <Field spec={["rtk_enabled", "Use RTK (Rust Token Killer) to shorten agents' test output", "bool"]} value={values.rtk_enabled} onChange={onChange} />
         <label>RTK program path (optional)
           <input value={values.rtk_path ?? ""} placeholder="Empty = find rtk on PATH, e.g. C:\Tools\rtk\rtk.exe" onChange={(e) => onChange("rtk_path", e.target.value)} />
